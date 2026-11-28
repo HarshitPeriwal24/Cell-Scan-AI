@@ -46,7 +46,13 @@ function App() {
 
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
+    // Some browsers/OS setups report an empty MIME type, so fall back to the
+    // extension. The backend validates the image contents anyway.
+    const looksLikeImage =
+      file.type.startsWith('image/') ||
+      /\.(jpe?g|jfif|png|webp|bmp|tiff?)$/i.test(file.name);
+
+    if (!looksLikeImage) {
       setError('Please select a valid image file.');
       return;
     }
