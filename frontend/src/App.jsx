@@ -9,7 +9,48 @@ const API_BASE_URL = (
   import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'
 ).trim().replace(/\/+$/, '');
 
+// The backend segments large images at 1200 px anyway, so sending a
+// full-size phone photo (5-10 MB) only adds upload and decode time.
+const MAX_UPLOAD_SIDE = 1200;
+
+async function shrinkForUpload(file) {
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    return file;              // e.g. TIFF: let the backend handle it
+  }
+
+  const longest = Math.max(bitmap.width, bitmap.height);
+  if (longest <= MAX_UPLOAD_SIDE) {
+    bitmap.close();
+    return file;              // single-cell crops are sent untouched
+  }
+
+  const scale = MAX_UPLOAD_SIDE / longest;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+
+  const blob = await new Promise(resolve =>
+    canvas.toBlob(resolve, 'image/jpeg', 0.92)
+  );
+  if (!blob) return file;
+
+  const name = file.name.replace(/\.[^.]*$/, '') + '.jpg';
+  return new File([blob], name, { type: 'image/jpeg' });
+}
+
 function App() {
+  // Render's free tier sleeps when idle and takes a while to wake up.
+  // Start waking it as soon as the page opens, not when the user clicks
+  // "Detect Malaria".
+  useEffect(() => {
+    fetch(`${API_BASE_URL}/api/health`).catch(() => {});
+  }, []);
+
   const [chatOpen, setChatOpen] = useState(false);
 
   const [chatMessage, setChatMessage] = useState('');
@@ -79,7 +120,7 @@ function App() {
 
     try {
       const formData = new FormData();
-      formData.append('file', selectedFile);
+      formData.append('file', await shrinkForUpload(selectedFile));
 
       const response = await fetch(
         `${API_BASE_URL}/api/predict`,

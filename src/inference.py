@@ -12,7 +12,7 @@ from PIL import Image, ImageDraw, ImageOps
 from torchvision import transforms
 
 from model import load_model
-from segmentation import extract_cells, is_single_cell_crop
+from segmentation import MAX_SIDE, extract_cells, is_single_cell_crop
 
 # Small cloud instances get a fraction of one CPU, but torch spawns one
 # thread per *host* core; the threads then fight over the quota and
@@ -22,13 +22,20 @@ torch.set_num_threads(int(os.getenv("TORCH_NUM_THREADS", "1")))
 # Load model once
 model, device, config = load_model()
 
+# The first forward pass is much slower than later ones (lazy kernel and
+# memory setup). Pay that cost at startup instead of on the first request.
+with torch.inference_mode():
+    model(torch.zeros(1, 3, 224, 224, device=device))
+
 # A cell counts as infected when P(Parasitized) reaches this value.
 CELL_THRESHOLD = float(os.getenv("CELL_THRESHOLD", "0.5"))
 # Slide is called Parasitized when >=2 cells reach STRONG_CELL or any one
 # cell reaches DEFINITE_CELL; otherwise flagged cells make it "Suspicious".
 STRONG_CELL = float(os.getenv("STRONG_CELL", "0.9"))
 DEFINITE_CELL = float(os.getenv("DEFINITE_CELL", "0.97"))
-MAX_CELLS = int(os.getenv("MAX_CELLS", "120"))
+# Classification time grows linearly with this: each cell is one ResNet18
+# pass, which takes a few hundred ms on a free-tier CPU share.
+MAX_CELLS = int(os.getenv("MAX_CELLS", "40"))
 
 CLASS_NAMES = config["class_names"]
 
@@ -267,7 +274,12 @@ def analyze_image(image_path):
         raise FileNotFoundError(f"Image not found: {image_path}")
 
     image = Image.open(image_path)
+    # Segmentation works at MAX_SIDE at most, so decode big JPEGs at reduced
+    # size (much faster than decoding all 12 MP) and shrink everything else.
+    image.draft("RGB", (MAX_SIDE, MAX_SIDE))
     image = ImageOps.exif_transpose(image).convert("RGB")   # phone photos
+    if max(image.size) > MAX_SIDE:
+        image.thumbnail((MAX_SIDE, MAX_SIDE), Image.BILINEAR)
     stem = image_path.stem
 
     try:
