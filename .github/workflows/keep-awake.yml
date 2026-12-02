@@ -1,0 +1,25 @@
+name: Keep backend awake
+
+# Render's free tier sleeps after 15 minutes without traffic.
+# GitHub may start scheduled runs late, so ping more often than needed.
+on:
+  schedule:
+    - cron: "3-59/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: keep-awake
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping health endpoint
+        run: >
+          curl --fail --silent --show-error --max-time 100
+          --retry 2 --retry-delay 5
+          https://cell-scan-ai-1.onrender.com/api/health
